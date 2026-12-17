@@ -1,0 +1,55 @@
+title Video upload pipeline
+direction down
+
+creator: Creator [actor]
+upload: Upload API
+storage: Object storage [store]
+jobs: Transcode queue [queue]
+
+group workers: Worker pool {
+  transcoder: Transcoder
+  thumbs: Thumbnailer
+}
+
+cdn: CDN [external]
+
+creator -> upload
+upload -> storage
+upload -> jobs
+jobs -> transcoder
+transcoder -> thumbs
+transcoder -> storage
+thumbs -> storage
+storage -> cdn
+
+flow "Upload a video" {
+  creator -> upload: video.mp4
+  upload -> storage: put original
+  upload --> jobs: TranscodeRequested
+  upload -> creator: 202 Accepted
+    "The upload returns as soon as the job is queued. Everything after this happens in the background."
+  jobs --> transcoder: deliver job
+  transcoder = transcoding
+
+  branch "Transcode" {
+    case "Succeeds" {
+      par {
+        transcoder -> storage: write 1080p, 720p
+        transcoder --> thumbs: key frames
+      }
+      thumbs -> storage: write thumbnails
+      transcoder = idle
+      storage --> cdn: publish
+    }
+    case "Worker crashes" {
+      transcoder -x jobs: no ack
+      transcoder = crashed
+      jobs = job visible again
+        "Without an ack, the queue makes the job visible again after its timeout."
+      jobs --> transcoder: redeliver, attempt 2
+      transcoder = transcoding
+      transcoder -> storage: write 1080p, 720p
+      transcoder = idle
+    }
+  }
+}

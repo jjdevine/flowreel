@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flowreel playground</title>
+<meta name="claude:search" content="Flowreel playground: a live editor for animated architecture diagrams written as text. Type nodes, connections and flows on the left; on the right the system is drawn once and each flow plays across it step by step, with a choice of case at every branch point. Export the result as an animated SVG, a numbered still, or a standalone page. Similar to a Mermaid live editor, for sequence and data-flow animations.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;800&family=Spline+Sans+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/*CSS*/
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <span class="mark" aria-hidden="true"><i></i></span>
+    <h1>Flowreel</h1>
+    <p>Draw the system once. Play each flow across it.</p>
+  </div>
+  <div class="tools">
+    <span id="status" role="status"></span>
+    <select id="example" aria-label="Load an example">
+      <option value="">Load an example…</option>
+    </select>
+    <details class="menu">
+      <summary>Export</summary>
+      <div class="menu-items">
+        <p>The flow and cases selected now</p>
+        <button type="button" data-export="copy:animated">Copy animated SVG</button>
+        <button type="button" data-export="copy:static">Copy numbered still SVG</button>
+        <button type="button" class="save" data-export="save:animated">Save animated SVG</button>
+        <button type="button" class="save" data-export="save:static">Save numbered still SVG</button>
+        <p class="save">Every flow, with the player</p>
+        <button type="button" class="save" data-export="save:html">Save standalone page</button>
+      </div>
+    </details>
+  </div>
+</header>
+
+<main>
+  <section class="source" aria-label="Diagram source">
+    <div class="editor">
+      <pre id="backdrop" aria-hidden="true"></pre>
+      <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" aria-label="Diagram source"></textarea>
+    </div>
+    <div id="problems" hidden></div>
+    <details class="syntax">
+      <summary>Syntax</summary>
+      <dl>
+        <dt><code>api: API Gateway</code></dt><dd>A node. Add a kind in brackets: <code>[store]</code>, <code>[queue]</code>, <code>[actor]</code>, <code>[external]</code>.</dd>
+        <dt><code>api -&gt; orders</code></dt><dd>A connection. <code>&lt;-&gt;</code> draws arrows both ways.</dd>
+        <dt><code>group backend: Backend {</code></dt><dd>A box around the nodes declared inside it.</dd>
+        <dt><code>flow "Place order" {</code></dt><dd>A sequence of steps played over the diagram.</dd>
+        <dt><code>api -&gt; orders: create</code></dt><dd>A message step. <code>--&gt;</code> is async, <code>-x</code> fails before arriving.</dd>
+        <dt><code>db = pending</code></dt><dd>Marks a node with a state until it changes again.</dd>
+        <dt><code>par {</code></dt><dd>The steps inside happen at the same time.</dd>
+        <dt><code>branch "Result" {</code></dt><dd>Alternatives. Each <code>case "Name" {</code> is one route the viewer can pick.</dd>
+        <dt><code>"Why this matters."</code></dt><dd>A quoted line on its own explains the step above it.</dd>
+        <dt><code>note Waits 30s</code></dt><dd>A step that only shows text.</dd>
+        <dt><code>direction down</code></dt><dd>Lay out top to bottom instead of left to right.</dd>
+        <dt><code># comment</code></dt><dd>Ignored.</dd>
+      </dl>
+    </details>
+  </section>
+  <section class="view" aria-label="Diagram">
+    <div id="player"></div>
+  </section>
+</main>
+<!--SCRIPTS-->
+</body>
+</html>

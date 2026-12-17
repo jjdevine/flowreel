@@ -1,0 +1,67 @@
+title Checkout
+
+browser: Browser [actor]
+api: API Gateway
+
+group backend: Order platform {
+  orders: Order Service
+  db: Orders DB [store]
+  events: Order events [queue]
+}
+
+pay: Payment Provider [external]
+mail: Email Service
+
+browser -> api
+api -> orders
+orders -> db
+orders -> pay
+orders -> events
+events -> mail
+
+flow "Place order" {
+  browser -> api: POST /orders
+  api -> orders: createOrder
+  orders -> db: insert order
+  db = pending
+  orders -> pay: charge card
+    "The order is saved before any money moves, so a crash here leaves a pending order to reconcile."
+
+  branch "Payment result" {
+    case "Approved" {
+      pay -> orders: approved
+      par {
+        orders -> db: mark paid
+        orders --> events: OrderPaid
+      }
+      db = paid
+      orders -> api: 201 Created
+      api -> browser: order confirmation
+      events --> mail: send receipt
+        "The receipt is sent off the request path. The customer already has their answer."
+    }
+    case "Card declined" {
+      pay -> orders: declined
+      orders -> db: mark failed
+      db = failed
+      orders -> api: 402 Payment Required
+      api -> browser: ask for another card
+    }
+    case "Provider times out" {
+      pay -x orders: no response in 3s
+      orders -> orders: schedule retry
+      orders -> api: 202 Accepted
+      api -> browser: "we'll email you"
+        "The order stays pending. A background job retries the charge."
+    }
+  }
+}
+
+flow "Read order" {
+  browser -> api: GET /orders/42
+  api -> orders: getOrder
+  orders -> db: select
+  db -> orders: row
+  orders -> api: order JSON
+  api -> browser: 200 OK
+}

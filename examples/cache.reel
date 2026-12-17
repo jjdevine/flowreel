@@ -1,0 +1,48 @@
+title Product page read path
+
+app: Storefront [actor]
+api: Catalog API
+cache: Redis [cache]
+db: Products DB [store]
+
+app -> api
+api -> cache
+api -> db
+
+flow "Get product" {
+  app -> api: GET /products/7
+
+  branch "Cache" {
+    case "Hit" {
+      api -> cache: GET product:7
+      cache -> api: cached JSON
+      api -> app: 200 OK in 4 ms
+    }
+    case "Miss" {
+      api -> cache: GET product:7
+      cache -> api: nil
+      api -> db: SELECT by id
+      db -> api: row
+      api -> cache: SET product:7
+      cache = product:7, TTL 60s
+        "The next reader gets a hit. Until the TTL runs out, the database is not touched again."
+      api -> app: 200 OK in 38 ms
+    }
+    case "Redis is down" {
+      api -x cache: GET product:7
+        "The cache is an optimisation, so a failure there must not fail the request."
+      api -> db: SELECT by id
+      db -> api: row
+      api -> app: 200 OK in 35 ms
+    }
+  }
+}
+
+flow "Update product" {
+  app -> api: PUT /products/7
+  api -> db: UPDATE
+  db = version 12
+  api -> cache: DEL product:7
+    "Delete rather than overwrite: the next read repopulates the cache from the source of truth."
+  api -> app: 204 No Content
+}

@@ -1,0 +1,32 @@
+{
+  "name": "flowreel",
+  "version": "0.1.0",
+  "description": "Animated architecture diagrams from text: draw the system once, then play flows across it.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "flowreel": "dist/cli.js"
+  },
+  "main": "dist/flowreel.js",
+  "files": [
+    "dist",
+    "examples",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "smoke": "node scripts/smoke.mjs",
+    "examples": "node scripts/render-examples.mjs"
+  },
+  "dependencies": {
+    "elkjs": "0.12.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
