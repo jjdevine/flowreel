@@ -171,9 +171,8 @@ source ──parse──▶ syntax tree ──build──▶ diagram ──layou
                                  player (JavaScript)   export (CSS keyframes)
 ```
 
-- **Layout happens once, for everything.** Every node, every connection any
-  flow uses, and room for the widest label any step will show are placed before
-  anything plays ([ELK](https://github.com/kieler/elkjs) does the placement).
+- **Layout happens once, for everything.** Every node and every connection any
+  flow uses are placed before anything plays ([ELK](https://github.com/kieler/elkjs) does the placement).
   Steps only reveal and highlight, so nothing ever moves under the viewer.
 - **A flow is a tree; a path is a line.** Choosing a case at each branch point
   turns the tree into a plain list of steps. The player, the animated export and
@@ -223,7 +222,7 @@ Re-renders `examples/out/`.
 - GIF and MP4 export. The animated SVG covers READMEs and docs; video would
   need a headless browser to record frames.
 - Label wrapping. Long message labels are cut off at about 30 characters on the
-  diagram (the caption shows them in full) and make left-to-right diagrams wide.
+  diagram (the step list shows them in full) and make left-to-right diagrams wide.
 - Manual positioning, icons and custom colours per node.
 - Messages to or from a group, and a camera that zooms into one.
 - Editor integrations (VS Code preview, Markdown plugins for docs sites).

@@ -34,8 +34,13 @@ export interface SceneEdge {
   /** Route from the `a` end to the `b` end. */
   points: Point[];
   label?: string;
-  /** Centre of the slot reserved for labels on this edge. */
+  /** The centre of the slot reserved for this edge's labels, or, when `labelSide` is set,
+   *  the middle of its longest run, which labels sit beside. */
   labelAt: Point;
+  /** Which side of the run a label sits on. Unset when the edge has a slot of its own. */
+  labelSide?: "above" | "below" | "right" | "left";
+  /** Extra distance from the run, when a label right beside it would cover a box. */
+  labelShift?: number;
 }
 
 export interface Scene {
@@ -53,6 +58,29 @@ export const LABEL_WEIGHT = 500;
 export const LABEL_MAX_TEXT = 190;
 export const LABEL_PAD_X = 9;
 export const LABEL_HEIGHT = 22;
+
+/** Gap between a line and a label that sits beside it. */
+export const LABEL_GAP = 5;
+
+/** Centre of a label `width` wide on this edge: in its slot, or just beside its longest run,
+ *  kept wholly inside the picture. The line and its arrow stay visible however short. */
+export function labelCentre(edge: SceneEdge, width: number, scene: { width: number; height: number }): Point {
+  let [x, y] = edge.labelAt;
+  if (!edge.labelSide) return [x, y];
+  const shift = edge.labelShift ?? 0;
+  const dy = LABEL_HEIGHT / 2 + LABEL_GAP + shift;
+  const dx = width / 2 + LABEL_GAP + shift;
+  if (edge.labelSide === "above") y -= dy;
+  else if (edge.labelSide === "below") y += dy;
+  else if (edge.labelSide === "right") x += dx;
+  else x -= dx;
+  const halfW = width / 2 + 2;
+  const halfH = LABEL_HEIGHT / 2 + 2;
+  return [
+    halfW * 2 >= scene.width ? scene.width / 2 : Math.min(Math.max(x, halfW), scene.width - halfW),
+    halfH * 2 >= scene.height ? scene.height / 2 : Math.min(Math.max(y, halfH), scene.height - halfH),
+  ];
+}
 
 export function labelPillWidth(text: string): number {
   return Math.min(textWidth(text, LABEL_FONT, LABEL_WEIGHT), LABEL_MAX_TEXT) + LABEL_PAD_X * 2;

@@ -58,18 +58,20 @@ export const PLAYER_CSS = `
 .fr-flows[hidden],.fr-branches[hidden],.fr-outline[hidden]{display:none}
 .fr-flow{border:1px solid var(--fr-group);background:transparent;border-radius:999px;padding:5px 13px;cursor:pointer;font-weight:500}
 .fr-flow[aria-selected="true"]{background:var(--fr-ink);border-color:var(--fr-ink);color:var(--fr-bg)}
-.fr-frame{position:relative;min-width:0}
-.fr-stage{background:var(--fr-bg);border:1px solid var(--fr-group);border-radius:12px;overflow:auto;min-width:0}
+.fr-frame{min-width:0;background:var(--fr-bg);border:1px solid var(--fr-group);border-radius:12px;overflow:hidden}
+.fr-view{position:relative;min-width:0}
+.fr-stage{overflow:auto;min-width:0}
 .fr-stage svg{display:block;margin:0 auto;height:auto}
 .fr-zoom{position:absolute;top:8px;right:8px;border:1px solid var(--fr-group);background:var(--fr-surface);border-radius:7px;padding:3px 9px;font-size:12px;cursor:pointer}
 .fr-zoom[hidden]{display:none}
 .fr-stage .fr-t{transition:opacity .16s linear}
 .fr-empty{padding:36px 20px;text-align:center;color:var(--fr-muted)}
-.fr-caption{display:grid;grid-template-columns:auto 1fr;column-gap:10px;align-items:baseline;min-height:3.1em}
+.fr-caption{display:grid;grid-template-columns:auto 1fr;column-gap:10px;align-items:baseline;align-content:start;height:5.3em;padding:8px 12px;border-bottom:1px solid var(--fr-group);background:var(--fr-surface);overflow:hidden}
 .fr-count{font-size:12px;font-weight:600;color:var(--fr-accent);font-variant-numeric:tabular-nums;white-space:nowrap}
-.fr-lines{font-weight:600;min-width:0;overflow-wrap:anywhere}
-.fr-lines div+div{margin-top:1px}
-.fr-narration{grid-column:2;margin:3px 0 0;color:var(--fr-muted);max-width:72ch}
+.fr-lines{font-weight:600;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fr-lines div{display:inline}
+.fr-lines div+div::before{content:" · ";color:var(--fr-muted)}
+.fr-narration{grid-column:2;margin:2px 0 0;color:var(--fr-muted);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .fr-controls{display:flex;align-items:center;gap:6px}
 .fr-btn{width:34px;height:34px;flex:none;display:grid;place-items:center;border:1px solid var(--fr-group);background:var(--fr-surface);border-radius:8px;cursor:pointer;padding:0}
 .fr-btn:disabled{opacity:.4;cursor:default}
@@ -153,11 +155,15 @@ export function createPlayer(container: HTMLElement, initial: PlayerData, option
   const flows = el("div", { class: "fr-flows", role: "tablist", "aria-label": "Flows" });
   const stage = el("div", { class: "fr-stage" });
   const zoomBtn = el("button", { class: "fr-zoom", type: "button" });
-  const frame = el("div", { class: "fr-frame" }, [stage, zoomBtn]);
+  const view = el("div", { class: "fr-view" }, [stage, zoomBtn]);
   const count = el("span", { class: "fr-count" });
   const lines = el("div", { class: "fr-lines" });
   const narration = el("p", { class: "fr-narration" });
+  // The current step sits in a strip of fixed height at the top of the frame: beside the
+  // picture, so it can be read while watching, and outside the part that scrolls when the
+  // picture is shown at full size. The height is fixed so the picture never jumps.
   const caption = el("div", { class: "fr-caption", "aria-live": "polite" }, [count, lines, narration]);
+  const frame = el("div", { class: "fr-frame" }, [caption, view]);
 
   const button = (cls: string, label: string, icon: string, onClick: () => void) => {
     const b = el("button", { class: `fr-btn ${cls}`, type: "button", "aria-label": label, title: label });
@@ -179,7 +185,7 @@ export function createPlayer(container: HTMLElement, initial: PlayerData, option
   const controls = el("div", { class: "fr-controls" }, [restartBtn, prevBtn, playBtn, nextBtn, scrub, speedSel]);
   const branches = el("div", { class: "fr-branches" });
   const outline = el("ol", { class: "fr-outline", "aria-label": "Steps" });
-  const root = el("div", { class: "fr-player", tabindex: "0" }, [flows, frame, caption, controls, branches, outline]);
+  const root = el("div", { class: "fr-player", tabindex: "0" }, [flows, frame, controls, branches, outline]);
   if (options.outline === false) outline.hidden = true;
   container.replaceChildren(root);
 
@@ -305,14 +311,19 @@ export function createPlayer(container: HTMLElement, initial: PlayerData, option
     const flow = data.diagram.flows[flowIndex];
     if (step) {
       count.textContent = `${pos.step + 1} / ${total}`;
-      lines.replaceChildren(...stepCaptions(step, data.diagram).map((text) => el("div", {}, [text])));
+      const captions = stepCaptions(step, data.diagram);
+      lines.replaceChildren(...captions.map((text) => el("div", {}, [text])));
       narration.textContent = step.narration ?? "";
+      // The strip cuts long text short; the whole of it is here and in the list below.
+      caption.title = [captions.join(" · "), step.narration ?? ""].filter(Boolean).join("\n");
     } else if (flow) {
       count.textContent = `0 / ${total}`;
+      caption.title = "";
       lines.replaceChildren(el("div", {}, [flow.name]));
       narration.textContent = total ? "Press play, or step through with the arrow keys." : "This flow has no steps yet.";
     } else {
       count.textContent = "";
+      caption.title = "";
       lines.replaceChildren();
       narration.textContent = "";
     }
