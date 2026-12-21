@@ -222,7 +222,7 @@ Re-renders `examples/out/`.
 - GIF and MP4 export. The animated SVG covers READMEs and docs; video would
   need a headless browser to record frames.
 - Label wrapping. Long message labels are cut off at about 30 characters on the
-  diagram (the caption shows them in full) and make left-to-right diagrams wide.
+  diagram (the step list shows them in full) and make left-to-right diagrams wide.
 - Manual positioning, icons and custom colours per node.
 - Messages to or from a group, and a camera that zooms into one.
 - Editor integrations (VS Code preview, Markdown plugins for docs sites).
