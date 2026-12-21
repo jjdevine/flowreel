@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { standaloneHtml } from "./html.ts";
-import { allPaths, animatedSvg, compile, decodePath, linearize, staticSvg, type Compiled } from "./index.ts";
+import { allPaths, animatedSvg, compile, decodePath, linearize, sequenceSvg, staticSvg, type Compiled, type FlowDef, type Path } from "./index.ts";
 import type { ThemeChoice } from "./theme.ts";
 
 const HELP = `flowreel: animated architecture diagrams from text
@@ -18,6 +18,7 @@ Options for svg
   --path <n.n.n>         Case to take at each branch point, e.g. 1.0 (default: first cases)
   --all                  Write every path of every flow into a directory (-o names it)
   --static               Numbered still image with a legend instead of animation
+  --sequence             Draw the path as a sequence diagram: playing, or a still with --static
   --theme <auto|light|dark>   Colours (default: auto, follows the viewer)
   --speed <number>       Playback speed multiplier (default: 1)
 `;
@@ -112,7 +113,11 @@ async function main() {
   if (!["auto", "light", "dark"].includes(theme)) fail("--theme must be auto, light or dark.");
   const speed = flags.speed ? Number(flags.speed) : 1;
   if (!(speed > 0)) fail("--speed must be a positive number.");
-  const draw = flags.static ? staticSvg : animatedSvg;
+  const draw = (flow: FlowDef, path: Path, subtitle: string): string => {
+    const options = { theme, speed, subtitle };
+    if (flags.sequence) return sequenceSvg(diagram, path, { ...options, flow, animated: !flags.static });
+    return (flags.static ? staticSvg : animatedSvg)(scene, diagram, path, options);
+  };
 
   if (flags.all) {
     const dir = out ?? `${stem}-flows`;
@@ -121,7 +126,7 @@ async function main() {
       for (const p of allPaths(flow)) {
         const name = [flow.name, ...p.names].map(slug).join("--") + ".svg";
         const subtitle = [flow.name, ...p.names].join(" · ");
-        writeFileSync(join(dir, name), draw(scene, diagram, linearize(flow, p.choices), { theme, speed, subtitle }));
+        writeFileSync(join(dir, name), draw(flow, linearize(flow, p.choices), subtitle));
         console.log(`Wrote ${join(dir, name)}`);
       }
     }
@@ -139,7 +144,7 @@ async function main() {
   const path = linearize(flow, choices);
   const subtitle = [flow.name, ...path.branches.map((b) => b.cases[b.chosen])].join(" · ");
   const target = out ?? `${stem}.svg`;
-  writeFileSync(resolve(target), draw(scene, diagram, path, { theme, speed, subtitle }));
+  writeFileSync(resolve(target), draw(flow, path, subtitle));
   console.log(`Wrote ${target} (${path.steps.length} steps: ${subtitle})`);
 }
 

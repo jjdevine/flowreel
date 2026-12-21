@@ -31,4 +31,5 @@ export { buildDiagram, type Diagram, type FlowDef, type Action, type NodeKind } 
 export { layout, type Scene } from "./layout.ts";
 export { linearize, allPaths, encodePath, decodePath, stepCaptions, type Path, type Step, type Choices } from "./paths.ts";
 export { render, isVisible, type Rendered, type Track, type Pos } from "./render.ts";
-export { animatedSvg, staticSvg, type ExportOptions } from "./export.ts";
+export { renderSequence, type SequenceOptions } from "./sequence.ts";
+export { animatedSvg, staticSvg, sequenceSvg, type ExportOptions, type SequenceExportOptions } from "./export.ts";

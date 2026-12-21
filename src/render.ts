@@ -15,12 +15,12 @@ import {
   type Point,
 } from "./geometry.ts";
 import {
-  LABEL_FONT,
   LABEL_HEIGHT,
-  LABEL_MAX_TEXT,
-  LABEL_WEIGHT,
+  LABEL_LINE,
+  NODE_LINE,
   labelCentre,
-  labelPillWidth,
+  labelPillSize,
+  nodeLines,
   type Scene,
   type SceneNode,
 } from "./scene.ts";
@@ -59,6 +59,9 @@ export interface Rendered {
   height: number;
   tracks: Track[];
   timing: StepTiming[];
+  /** Where each step happens, as left, top, right, bottom, when that is not simply the nodes
+   *  it names. The player keeps this in view when the picture is larger than its frame. */
+  focus?: [number, number, number, number][];
 }
 
 export interface RenderOptions {
@@ -124,7 +127,19 @@ export function nodeOutline(n: SceneNode): string {
   return rectPath(x, y, w, h, n.kind === "actor" ? h / 2 : 10);
 }
 
-function nodeMarkup(n: SceneNode): string {
+/** Text on one or more lines, centred as a block on `y`. */
+export function textBlock(cls: string, x: number, y: number, lines: string[], lineHeight: number): string {
+  if (lines.length < 2) {
+    return `<text class="${cls}" x="${round(x)}" y="${round(y)}" dominant-baseline="central">${escapeXml(lines[0] ?? "")}</text>`;
+  }
+  const top = y - ((lines.length - 1) * lineHeight) / 2;
+  const spans = lines
+    .map((line, k) => `<tspan x="${round(x)}" y="${round(top + k * lineHeight)}" dominant-baseline="central">${escapeXml(line)}</tspan>`)
+    .join("");
+  return `<text class="${cls}">${spans}</text>`;
+}
+
+export function nodeMarkup(n: SceneNode, lines = nodeLines(n.label)): string {
   const cx = n.x + n.w / 2;
   const cy = n.y + n.h / 2;
   let detail = "";
@@ -147,12 +162,12 @@ function nodeMarkup(n: SceneNode): string {
   return (
     `<g class="fr-node fr-kind-${n.kind}" data-node="${escapeXml(n.id)}">` +
     `<path class="fr-node-box" d="${nodeOutline(n)}"/>${detail}` +
-    `<text class="fr-node-label" x="${round(tx)}" y="${round(ty)}" dominant-baseline="central">${escapeXml(n.label)}</text>` +
+    textBlock("fr-node-label", tx, ty, lines, NODE_LINE) +
     `</g>`
   );
 }
 
-function arrowHead(points: Point[], cls: string): string {
+export function arrowHead(points: Point[], cls: string): string {
   const [tx, ty] = points[points.length - 1];
   const [dx, dy] = endDirection(points);
   const bx = tx - dx * HEAD_LENGTH;
@@ -162,11 +177,47 @@ function arrowHead(points: Point[], cls: string): string {
   return `<polygon class="${cls}" points="${round(tx)},${round(ty)} ${round(bx + px)},${round(by + py)} ${round(bx - px)},${round(by - py)}"/>`;
 }
 
-function pill(cx: number, cy: number, width: number, text: string, cls: string): string {
-  const shown = truncate(text, LABEL_MAX_TEXT, LABEL_FONT, LABEL_WEIGHT);
+/** A message label: `width` and `height` may be larger than the text needs, to cover what is under it. */
+function pill(cx: number, cy: number, width: number, height: number, text: string, cls: string): string {
   return (
-    `<rect class="fr-pill ${cls}" x="${round(cx - width / 2)}" y="${round(cy - LABEL_HEIGHT / 2)}" width="${round(width)}" height="${LABEL_HEIGHT}" rx="${LABEL_HEIGHT / 2}"/>` +
-    `<text class="fr-pill-text ${cls}" x="${round(cx)}" y="${round(cy)}" dominant-baseline="central">${escapeXml(shown)}</text>`
+    `<rect class="fr-pill ${cls}" x="${round(cx - width / 2)}" y="${round(cy - height / 2)}" width="${round(width)}" height="${height}" rx="${LABEL_HEIGHT / 2}"/>` +
+    textBlock(`fr-pill-text ${cls}`, cx, cy, labelPillSize(text).lines, LABEL_LINE)
+  );
+}
+
+/** The dash pattern that draws a line `length` long on as its step plays, as far as `reach` (0..1). */
+export function drawOn(length: number, dashed: boolean, reach: number): { array: string; dash: [number, number] } {
+  let array: string;
+  let from: number;
+  if (dashed) {
+    const n = Math.max(1, Math.ceil(length / 10));
+    array = "6 4 ".repeat(n - 1) + `6 ${round(4 + length + 10)}`;
+    from = n * 10;
+  } else {
+    array = `${round(length)} ${round(length)}`;
+    from = length;
+  }
+  return { array, dash: [round(from), round(from - length * reach)] };
+}
+
+/** How long a step moves for, and how long it then rests: longer the more there is to read.
+ *  `longest` is its longest route, or null when nothing travels. */
+export function stepTiming(step: Step, diagram: Pick<Diagram, "nodes">, longest: number | null): StepTiming {
+  const captionChars = stepCaptions(step, diagram).join(" ").length;
+  return {
+    travel: longest === null ? 300 : Math.round(clamp(longest / 0.45, 650, 1400)),
+    hold: Math.round(clamp(900 + captionChars * 26 + (step.narration?.length ?? 0) * 18, 1100, 6500)),
+  };
+}
+
+/** A connection's permanent label, on a backing that breaks the line under it. */
+export function edgeLabel(e: { label?: string; labelAt: Point }): string {
+  if (!e.label) return "";
+  const { w, h, lines } = labelPillSize(e.label);
+  const [lx, ly] = e.labelAt;
+  return (
+    `<rect class="fr-edge-label-bg" x="${round(lx - w / 2)}" y="${round(ly - h / 2)}" width="${round(w)}" height="${h}" rx="4"/>` +
+    textBlock("fr-edge-label", lx, ly, lines, LABEL_LINE)
   );
 }
 
@@ -188,7 +239,7 @@ function slice(points: Point[], fraction: number): Point[] {
   return out;
 }
 
-const BASE_CSS = `
+export const BASE_CSS = `
 .fr-svg{font-family:var(--fr-font,${FONT_STACK})}
 .fr-bg{fill:var(--fr-bg)}
 .fr-title{font-size:15px;font-weight:650;fill:var(--fr-ink)}
@@ -226,6 +277,11 @@ const BASE_CSS = `
 .fr-cap{font-size:13px;font-weight:600;fill:var(--fr-ink)}
 .fr-narr{font-size:12px;fill:var(--fr-muted)}
 `.replace(/\n/g, "");
+
+/** Width of the picture: the diagram's own, or wider when it carries a header, captions or a legend. */
+export function frameWidth(scene: { width: number }, framed: boolean): number {
+  return Math.max(scene.width, framed ? 480 : 0, 1);
+}
 
 let uidCounter = 0;
 
@@ -280,18 +336,11 @@ export function render(scene: Scene, diagram: Diagram, steps: Step[], options: R
       let out = `<path class="fr-edge" d="${roundedPath(e.points)}"/>`;
       if (e.toB) out += arrowHead(e.points, "fr-head");
       if (e.toA) out += arrowHead([...e.points].reverse(), "fr-head");
-      if (e.label) {
-        const w = labelPillWidth(e.label);
-        const [lx, ly] = e.labelAt;
-        out +=
-          `<rect class="fr-edge-label-bg" x="${round(lx - w / 2)}" y="${round(ly - LABEL_HEIGHT / 2)}" width="${round(w)}" height="${LABEL_HEIGHT}" rx="4"/>` +
-          `<text class="fr-edge-label" x="${round(lx)}" y="${round(ly)}" dominant-baseline="central">${escapeXml(truncate(e.label, LABEL_MAX_TEXT, LABEL_FONT, LABEL_WEIGHT))}</text>`;
-      }
-      return out;
+      return out + edgeLabel(e);
     })
     .join("");
 
-  const nodesSvg = scene.nodes.map(nodeMarkup).join("");
+  const nodesSvg = scene.nodes.map((n) => nodeMarkup(n)).join("");
 
   // ---- tracks ---------------------------------------------------------
 
@@ -366,9 +415,9 @@ export function render(scene: Scene, diagram: Diagram, steps: Step[], options: R
           { motion: orbit },
         );
         if (action.label) {
-          const w = labelPillWidth(action.label);
+          const { w, h } = labelPillSize(action.label);
           track(layers.labels, here(0), after, (attrs) => {
-            return `<g ${attrs} class="fr-t">${pill(cx, from.y + from.h + 8 + LABEL_HEIGHT / 2, w, action.label!, failCls)}</g>`;
+            return `<g ${attrs} class="fr-t">${pill(cx, from.y + from.h + 8 + h / 2, w, h, action.label!, failCls)}</g>`;
           });
         }
         continue;
@@ -381,24 +430,14 @@ export function render(scene: Scene, diagram: Diagram, steps: Step[], options: R
       const reach = action.arrow === "fail" ? clamp((length - 22) / length, 0.3, 1) : 1;
       const travelled = slice(points, reach);
 
-      let dashArray: string;
-      let dashFrom: number;
-      if (action.arrow === "async") {
-        const n = Math.max(1, Math.ceil(length / 10));
-        dashArray = "6 4 ".repeat(n - 1) + `6 ${round(4 + length + 10)}`;
-        dashFrom = n * 10;
-      } else {
-        dashArray = `${round(length)} ${round(length)}`;
-        dashFrom = length;
-      }
-      const dashTo = dashFrom - length * reach;
+      const draw = drawOn(length, action.arrow === "async", reach);
       track(
         layers.hot,
         here(0),
         after,
         (attrs) =>
-          `<path ${attrs} class="fr-t fr-hot${failCls}" d="${roundedPath(points)}" stroke-dasharray="${dashArray}" stroke-dashoffset="${round(dashFrom)}"/>`,
-        { dash: [round(dashFrom), round(dashTo)] },
+          `<path ${attrs} class="fr-t fr-hot${failCls}" d="${roundedPath(points)}" stroke-dasharray="${draw.array}" stroke-dashoffset="${draw.dash[0]}"/>`,
+        { dash: draw.dash },
       );
 
       if (!trailed.has(edge.id)) {
@@ -435,12 +474,14 @@ export function render(scene: Scene, diagram: Diagram, steps: Step[], options: R
       }
 
       if (action.label) {
-        const own = labelPillWidth(action.label);
+        const own = labelPillSize(action.label);
         // Cover the connection's own label, which sits in the same slot.
-        const w = edge.label ? Math.max(own, labelPillWidth(edge.label)) : own;
+        const under = edge.label ? labelPillSize(edge.label) : own;
+        const w = Math.max(own.w, under.w);
+        const h = Math.max(own.h, under.h);
         track(layers.labels, here(0), after, (attrs) => {
-          const [cx, cy] = labelCentre(edge, w, scene);
-          return `<g ${attrs} class="fr-t">${pill(cx, cy, w, action.label!, failCls)}</g>`;
+          const [cx, cy] = labelCentre(edge, w, scene, h);
+          return `<g ${attrs} class="fr-t">${pill(cx, cy, w, h, action.label!, failCls)}</g>`;
         });
       }
     }
@@ -454,11 +495,7 @@ export function render(scene: Scene, diagram: Diagram, steps: Step[], options: R
       });
     }
 
-    const captionChars = stepCaptions(step, diagram).join(" ").length;
-    timing.push({
-      travel: hasMessage ? Math.round(clamp(longest / 0.45, 650, 1400)) : 300,
-      hold: Math.round(clamp(900 + captionChars * 26 + (step.narration?.length ?? 0) * 18, 1100, 6500)),
-    });
+    timing.push(stepTiming(step, diagram, hasMessage ? longest : null));
   });
 
   // ---- frame: header, captions, sizing --------------------------------
@@ -467,8 +504,7 @@ export function render(scene: Scene, diagram: Diagram, steps: Step[], options: R
   const headerHeight = header?.title || header?.subtitle ? (header.title && header.subtitle ? 58 : 42) : 0;
   const anyNarration = steps.some((s) => s.narration);
   const captionHeight = options.captions ? (anyNarration ? 86 : 48) : 0;
-  const framed = options.captions || options.footer || headerHeight;
-  const width = Math.max(scene.width, framed ? 480 : 0, 1);
+  const width = frameWidth(scene, Boolean(options.captions || options.footer || headerHeight));
   const footerTop = headerHeight + scene.height + captionHeight;
   const height = Math.max(footerTop + (options.footer?.height ?? 0), 1);
   const offsetX = (width - scene.width) / 2;
