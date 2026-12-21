@@ -15,42 +15,28 @@
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkExtendedEdge, ElkNode } from "elkjs/lib/elk-api";
 import { longestRun, type Point } from "./geometry.ts";
-import type { Diagram, FlowItem, NodeKind } from "./model.ts";
+import type { Diagram, FlowItem } from "./model.ts";
 import {
-  LABEL_HEIGHT,
-  NODE_FONT,
-  NODE_WEIGHT,
   labelCentre,
-  labelPillWidth,
+  labelPillSize,
+  nodeSize,
   type Scene,
   type SceneEdge,
   type SceneGroup,
   type SceneNode,
 } from "./scene.ts";
-import { textWidth } from "./text.ts";
 
 export type { Scene, SceneEdge, SceneGroup, SceneNode };
 
-const NODE_HEIGHT: Record<NodeKind, number> = {
-  service: 48,
-  external: 48,
-  actor: 48,
-  queue: 48,
-  store: 58,
-};
-const NODE_EXTRA_WIDTH: Record<NodeKind, number> = {
-  service: 0,
-  external: 0,
-  actor: 22,
-  queue: 14,
-  store: 0,
-};
+type Size = { w: number; h: number };
 
-/** Widest label that any flow (or the connection itself) puts on each edge. */
-function widestLabels(diagram: Diagram): Map<string, number> {
-  const slots = new Map<string, number>();
+/** Room for the widest and the tallest label that any flow (or the connection itself) puts on each edge. */
+function largestLabels(diagram: Diagram): Map<string, Size> {
+  const slots = new Map<string, Size>();
   const grow = (edge: string, text: string) => {
-    slots.set(edge, Math.max(slots.get(edge) ?? 0, labelPillWidth(text)));
+    const now = slots.get(edge) ?? { w: 0, h: 0 };
+    const { w, h } = labelPillSize(text);
+    slots.set(edge, { w: Math.max(now.w, w), h: Math.max(now.h, h) });
   };
   for (const e of diagram.edges) if (e.label) grow(e.id, e.label);
   const walk = (items: FlowItem[]) => {
@@ -72,11 +58,11 @@ const DIRECTION = { right: "RIGHT", down: "DOWN", left: "LEFT", up: "UP" } as co
 export async function layout(diagram: Diagram): Promise<Scene> {
   if (diagram.nodes.length === 0) return { width: 0, height: 0, nodes: [], groups: [], edges: [] };
 
-  const widest = widestLabels(diagram);
+  const largest = largestLabels(diagram);
   const elkNodes = new Map<string, ElkNode>();
   for (const n of diagram.nodes) {
-    const width = Math.max(104, textWidth(n.label, NODE_FONT, NODE_WEIGHT) + 36 + NODE_EXTRA_WIDTH[n.kind]);
-    elkNodes.set(n.id, { id: n.id, width: Math.ceil(width), height: NODE_HEIGHT[n.kind] });
+    const { w, h } = nodeSize(n.label, n.kind);
+    elkNodes.set(n.id, { id: n.id, width: w, height: h });
   }
   // Spacing is read per container, so groups need the same settings as the root.
   const spacing = {
@@ -127,7 +113,7 @@ export async function layout(diagram: Diagram): Promise<Scene> {
 
   root.edges = diagram.edges.map((e): ElkExtendedEdge => {
     // Only a permanent label gets a slot: see the note at the top of this file.
-    const slot = e.label ? labelPillWidth(e.label) : undefined;
+    const slot = e.label ? labelPillSize(e.label) : undefined;
     return {
       id: e.id,
       sources: [e.a],
@@ -136,9 +122,9 @@ export async function layout(diagram: Diagram): Promise<Scene> {
         ? [
             {
               text: e.id,
-              width: Math.ceil(slot),
+              width: Math.ceil(slot.w),
               // Taller than the pill, so the edge keeps clear of its neighbours.
-              height: LABEL_HEIGHT + 18,
+              height: slot.h + 18,
               layoutOptions: { "elk.edgeLabels.inline": "true" },
             },
           ]
@@ -181,14 +167,15 @@ export async function layout(diagram: Diagram): Promise<Scene> {
    *  widest label covers the fewest boxes. Right beside the run is tried first on each side,
    *  then just clear of whatever boxes that would cover (a short arrow between two boxes). */
   type Beside = Pick<SceneEdge, "labelAt" | "labelSide" | "labelShift">;
-  const beside = (points: Point[], labelWidth: number): Beside => {
+  const beside = (points: Point[], label: Size): Beside => {
+    const labelWidth = label.w;
     const { middle, horizontal } = longestRun(points);
     const sides = horizontal ? (["above", "below"] as const) : (["right", "left"] as const);
     const covered = (spot: Beside) => {
-      const [x, y] = labelCentre(spot as SceneEdge, labelWidth, { width, height });
+      const [x, y] = labelCentre(spot as SceneEdge, labelWidth, { width, height }, label.h);
       return nodes.filter(
         (n) =>
-          x + labelWidth / 2 > n.x && x - labelWidth / 2 < n.x + n.w && y + LABEL_HEIGHT / 2 > n.y && y - LABEL_HEIGHT / 2 < n.y + n.h,
+          x + labelWidth / 2 > n.x && x - labelWidth / 2 < n.x + n.w && y + label.h / 2 > n.y && y - label.h / 2 < n.y + n.h,
       );
     };
     let best: Beside = { labelAt: middle, labelSide: sides[0] };
@@ -237,7 +224,7 @@ export async function layout(diagram: Diagram): Promise<Scene> {
     const placed: Beside =
       label && label.x !== undefined && label.y !== undefined
         ? { labelAt: [label.x + ox + (label.width ?? 0) / 2, label.y + oy + (label.height ?? 0) / 2] }
-        : beside(points, widest.get(e.id) ?? 0);
+        : beside(points, largest.get(e.id) ?? { w: 0, h: 0 });
     return { id: e.id, a: e.a, b: e.b, toA: e.toA, toB: e.toB, points, label: e.label, ...placed };
   });
 

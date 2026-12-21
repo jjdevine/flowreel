@@ -83,6 +83,30 @@ creates it, and a message between two unconnected nodes creates the connection.
 | `branch "Result" {` | A point where the flow can go different ways. |
 | `case "Approved" {` | One of those ways. Cases can contain further branches. |
 
+Names and labels can be as long as they need to be. A node's name wraps onto
+up to three lines and its box grows taller; a label wraps the same way.
+
+## Two views, and paper
+
+The player draws a flow two ways, and the viewer switches between them with
+the Diagram and Sequence buttons.
+
+- **Diagram** is the system as you drew it, with the flow playing across it.
+  It shows where things are.
+- **Sequence** is the same steps as a sequence diagram: a column for each node
+  the flow uses, in the order they first appear, and the steps down the page.
+  It shows what happens in what order, and every label is on the page at once.
+  The columns allow for every case of the flow, so they hold still when the
+  viewer picks another case.
+
+![Checkout as a sequence](examples/out/checkout/sequence.svg)
+
+Printing a page with a player on it prints stills in place of the player: one
+for each flow, in the view and with the cases the reader has chosen. The
+diagram view prints as the system with numbered steps and a legend, the
+sequence view as the sequence diagram. Both write every step and its
+explanation out in full.
+
 ## Use it
 
 ```bash
@@ -113,8 +137,8 @@ Lists the flows and every route through them, with the `--path` code for each.
 node dist/cli.js html examples/checkout.reel -o checkout.html
 ```
 
-Writes an interactive page (about 30 KB plus the diagram) with flow tabs, a
-case chooser at each branch point, play, step, scrub and a step list.
+Writes an interactive page (about 45 KB plus the diagram) with flow tabs, both
+views, a case chooser at each branch point, play, step, scrub and a step list.
 
 ```bash
 node dist/cli.js svg examples/checkout.reel --flow "Place order" --path 1 -o declined.svg
@@ -122,9 +146,10 @@ node dist/cli.js svg examples/checkout.reel --flow "Place order" --path 1 -o dec
 
 Writes one route as a looping animated SVG. `--path` gives the case to take at
 each branch point in order (`1.0` is the second case, then the first case of the
-next branch). Add `--static` for a numbered still with a legend, `--all` to
-write every route of every flow into a directory, `--theme light|dark|auto`
-and `--speed 1.5`.
+next branch). Add `--static` for a numbered still with a legend, `--sequence`
+to draw the route as a sequence diagram (playing, or a still with `--static`),
+`--all` to write every route of every flow into a directory,
+`--theme light|dark|auto` and `--speed 1.5`.
 
 ### In a web page
 
@@ -140,7 +165,8 @@ flow "Hello" {
 ```
 
 Every `pre.flowreel` (and `code.language-flowreel`) becomes a player. For
-manual control: `Flowreel.mount(element, source)`.
+manual control: `Flowreel.mount(element, source)`. To open in the sequence
+view: `Flowreel.mount(element, source, { state: { view: "sequence" } })`.
 
 ### As a library
 
@@ -153,6 +179,10 @@ if (result.ok) {
   const svg = animatedSvg(result.scene, result.diagram, path);
 }
 ```
+
+`sequenceSvg(result.diagram, path, { flow })` gives the same route as a sequence
+diagram: a still, or self-playing with `animated: true`. `staticSvg` gives the
+numbered still.
 
 `compile` never throws on bad input; it returns `{ ok: false, diagnostics }`
 with a message and line number for each problem.
@@ -175,8 +205,8 @@ source ──parse──▶ syntax tree ──build──▶ diagram ──layou
   flow uses are placed before anything plays ([ELK](https://github.com/kieler/elkjs) does the placement).
   Steps only reveal and highlight, so nothing ever moves under the viewer.
 - **A flow is a tree; a path is a line.** Choosing a case at each branch point
-  turns the tree into a plain list of steps. The player, the animated export and
-  the still export all work from that list.
+  turns the tree into a plain list of steps. The player, both views, the
+  animated export and the still exports all work from that list.
 - **Position is `(step, progress)`.** Each animated element is a *track* that
   knows the position where it appears and disappears. The player maps a position
   to styles on every frame, which is why scrubbing and stepping backwards work.
@@ -191,8 +221,9 @@ source ──parse──▶ syntax tree ──build──▶ diagram ──layou
 | `src/paths.ts` | Branch choices to a list of steps |
 | `src/layout.ts` | Diagram to positioned scene |
 | `src/render.ts` | Scene and steps to SVG and tracks |
+| `src/sequence.ts` | Steps to a sequence diagram, as SVG and tracks. Needs no layout engine |
 | `src/player.ts` | Interactive player |
-| `src/export.ts` | Animated and still SVG |
+| `src/export.ts` | Animated and still SVG, of either view |
 | `src/html.ts`, `src/cli.ts`, `src/browser.ts` | Standalone page, command line, script-tag bundle |
 | `src/playground/` | The live editor |
 
@@ -221,8 +252,9 @@ Re-renders `examples/out/`.
 
 - GIF and MP4 export. The animated SVG covers READMEs and docs; video would
   need a headless browser to record frames.
-- Label wrapping. Long message labels are cut off at about 30 characters on the
-  diagram (the step list shows them in full) and make left-to-right diagrams wide.
+- Wrapping for the last few things that are still cut short when they are too
+  long: a state badge, a group's name, and one word wider than its box.
+- Groups in the sequence view. The columns are the nodes alone.
 - Manual positioning, icons and custom colours per node.
 - Messages to or from a group, and a camera that zooms into one.
 - Editor integrations (VS Code preview, Markdown plugins for docs sites).

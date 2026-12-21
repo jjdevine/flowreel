@@ -68,3 +68,38 @@ export function escapeXml(text: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 }
+
+/** Word wrap with balanced lines: as few lines as `maxWidth` allows, then as narrow as that
+ *  many lines can be, so a label that just overflows becomes two even lines and not a long
+ *  one with a word left over. A word wider than `maxWidth` keeps a line to itself. Text
+ *  that needs more than `maxLines` has its last line cut short. */
+export function wrapBalanced(text: string, maxWidth: number, fontSize: number, weight = 400, maxLines = 3): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length < 2) return [words[0] ?? ""];
+  const greedy = (limit: number): string[] => {
+    const lines: string[] = [];
+    let line = "";
+    for (const word of words) {
+      const next = line ? `${line} ${word}` : word;
+      if (!line || textWidth(next, fontSize, weight) <= limit) line = next;
+      else {
+        lines.push(line);
+        line = word;
+      }
+    }
+    lines.push(line);
+    return lines;
+  };
+  const widest = (lines: string[]) => Math.max(...lines.map((l) => textWidth(l, fontSize, weight)));
+  let best = greedy(maxWidth);
+  if (best.length === 1) return best;
+  if (best.length > maxLines) {
+    const rest = best.slice(maxLines - 1).join(" ");
+    return [...best.slice(0, maxLines - 1), truncate(rest, maxWidth, fontSize, weight)];
+  }
+  for (;;) {
+    const tighter = greedy(widest(best) - 0.5);
+    if (tighter.length !== best.length || widest(tighter) >= widest(best)) return best;
+    best = tighter;
+  }
+}

@@ -8,7 +8,7 @@ import { compile } from "./index.ts";
 import { createPlayer, type Player, type PlayerOptions } from "./player.ts";
 
 export { compile, createPlayer };
-export { animatedSvg, staticSvg, linearize, allPaths } from "./index.ts";
+export { animatedSvg, staticSvg, sequenceSvg, linearize, allPaths } from "./index.ts";
 
 /** Compile `source` and put a player (or the list of problems) into `target`. */
 export async function mount(target: HTMLElement, source: string, options?: PlayerOptions): Promise<Player | null> {

@@ -5,7 +5,9 @@
 import { easeInOut, pointAt, round } from "./geometry.ts";
 import type { Compiled } from "./index.ts";
 import { linearize, stepCaptions, type Choices, type Path } from "./paths.ts";
+import { sequenceSvg, staticSvg } from "./export.ts";
 import { comparePos, isVisible, render, type Pos, type Rendered, type Track } from "./render.ts";
+import { renderSequence } from "./sequence.ts";
 import { FONT_STACK, themeVars } from "./theme.ts";
 
 export type PlayerData = Compiled;
@@ -19,11 +21,15 @@ export interface StepEvent {
   path: Path;
 }
 
+/** The flow drawn on the diagram of the system, or as a sequence diagram. */
+export type PlayerView = "diagram" | "sequence";
+
 export interface PlayerState {
   flow: number;
   /** Chosen cases, per flow index. */
   choices: Choices[];
   step: number;
+  view: PlayerView;
 }
 
 export interface PlayerOptions {
@@ -54,13 +60,22 @@ export const PLAYER_CSS = `
 .fr-player *{box-sizing:border-box}
 .fr-player button,.fr-player select{font:inherit;color:inherit}
 .fr-player :focus-visible{outline:2px solid var(--fr-accent);outline-offset:2px}
+.fr-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .fr-flows{display:flex;flex-wrap:wrap;gap:6px}
-.fr-flows[hidden],.fr-branches[hidden],.fr-outline[hidden]{display:none}
+.fr-bar[hidden],.fr-flows[hidden],.fr-views[hidden],.fr-branches[hidden],.fr-outline[hidden]{display:none}
+.fr-views{margin-left:auto}
+.fr-print{display:none}
+@media print{
+.fr-player>:not(.fr-print){display:none}
+.fr-print{display:block}
+.fr-print svg{display:block;max-width:100%;height:auto;margin:0 auto 14px;break-inside:avoid;page-break-inside:avoid}
+}
 .fr-flow{border:1px solid var(--fr-group);background:transparent;border-radius:999px;padding:5px 13px;cursor:pointer;font-weight:500}
 .fr-flow[aria-selected="true"]{background:var(--fr-ink);border-color:var(--fr-ink);color:var(--fr-bg)}
 .fr-frame{min-width:0;background:var(--fr-bg);border:1px solid var(--fr-group);border-radius:12px;overflow:hidden}
 .fr-view{position:relative;min-width:0}
 .fr-stage{overflow:auto;min-width:0}
+.fr-stage.fr-tall{scrollbar-gutter:stable}
 .fr-stage svg{display:block;margin:0 auto;height:auto}
 .fr-zoom{position:absolute;top:8px;right:8px;border:1px solid var(--fr-group);background:var(--fr-surface);border-radius:7px;padding:3px 9px;font-size:12px;cursor:pointer}
 .fr-zoom[hidden]{display:none}
@@ -146,6 +161,9 @@ export function createPlayer(container: HTMLElement, initial: PlayerData, option
   /** null: decide from the space available. */
   let zoomChoice: boolean | null = null;
   let zoomed = false;
+  /** Screen pixels per unit of the picture, as last sized. */
+  let scale = 1;
+  let view: PlayerView = "diagram";
 
   const reducedMotion = () =>
     typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -155,7 +173,7 @@ export function createPlayer(container: HTMLElement, initial: PlayerData, option
   const flows = el("div", { class: "fr-flows", role: "tablist", "aria-label": "Flows" });
   const stage = el("div", { class: "fr-stage" });
   const zoomBtn = el("button", { class: "fr-zoom", type: "button" });
-  const view = el("div", { class: "fr-view" }, [stage, zoomBtn]);
+  const viewport = el("div", { class: "fr-view" }, [stage, zoomBtn]);
   const count = el("span", { class: "fr-count" });
   const lines = el("div", { class: "fr-lines" });
   const narration = el("p", { class: "fr-narration" });
@@ -163,7 +181,7 @@ export function createPlayer(container: HTMLElement, initial: PlayerData, option
   // picture, so it can be read while watching, and outside the part that scrolls when the
   // picture is shown at full size. The height is fixed so the picture never jumps.
   const caption = el("div", { class: "fr-caption", "aria-live": "polite" }, [count, lines, narration]);
-  const frame = el("div", { class: "fr-frame" }, [caption, view]);
+  const frame = el("div", { class: "fr-frame" }, [caption, viewport]);
 
   const button = (cls: string, label: string, icon: string, onClick: () => void) => {
     const b = el("button", { class: `fr-btn ${cls}`, type: "button", "aria-label": label, title: label });
@@ -185,7 +203,11 @@ export function createPlayer(container: HTMLElement, initial: PlayerData, option
   const controls = el("div", { class: "fr-controls" }, [restartBtn, prevBtn, playBtn, nextBtn, scrub, speedSel]);
   const branches = el("div", { class: "fr-branches" });
   const outline = el("ol", { class: "fr-outline", "aria-label": "Steps" });
-  const root = el("div", { class: "fr-player", tabindex: "0" }, [flows, frame, controls, branches, outline]);
+  const views = el("span", { class: "fr-seg fr-views", role: "group", "aria-label": "View" });
+  const bar = el("div", { class: "fr-bar" }, [flows, views]);
+  // Filled just before the page is printed: every flow as a still. See fillPrint.
+  const printBox = el("div", { class: "fr-print" });
+  const root = el("div", { class: "fr-player", tabindex: "0" }, [bar, frame, controls, branches, outline, printBox]);
   if (options.outline === false) outline.hidden = true;
   container.replaceChildren(root);
 
@@ -204,19 +226,28 @@ export function createPlayer(container: HTMLElement, initial: PlayerData, option
     const key = `${availableWidth}x${maxHeight}`;
     if (!force && key === sizedFor) return;
     sizedFor = key;
-    const fit = Math.min(availableWidth > 0 ? availableWidth / rendered.width : 1, maxHeight / rendered.height);
+    // A sequence diagram is read down the page, so only its width has to fit: the rows scroll.
+    const tall = view === "sequence";
+    const fitWidth = availableWidth > 0 ? availableWidth / rendered.width : 1;
+    const fit = tall ? fitWidth : Math.min(fitWidth, maxHeight / rendered.height);
     // Below this scale labels get hard to read, so prefer full size.
     zoomed = fit < 0.98 && (zoomChoice ?? fit < 0.72);
-    svg.style.width = `${Math.floor(rendered.width * (zoomed ? 1 : Math.min(1, fit)))}px`;
-    stage.style.maxHeight = zoomed ? `${maxHeight}px` : "";
+    scale = zoomed ? 1 : Math.min(1, fit);
+    svg.style.width = `${Math.floor(rendered.width * scale)}px`;
+    stage.style.maxHeight = zoomed || tall ? `${maxHeight}px` : "";
     zoomBtn.hidden = fit >= 0.98;
     zoomBtn.textContent = zoomed ? "Fit all" : "Full size";
     follow();
   };
 
+  /** A sequence diagram scrolled down would lose its column heads: carry them along. */
+  const pinHeads = () => {
+    stage.querySelector(".fr-seq-head")?.setAttribute("transform", `translate(0 ${round(stage.scrollTop / scale)})`);
+  };
+
   /** In full-size mode, keep the moving token (or the step's nodes) in view. */
   const follow = () => {
-    if (!zoomed) return;
+    if (!zoomed && view !== "sequence") return;
     let box: [number, number, number, number] | null = null;
     if (pos.p < 1) {
       const track = rendered.tracks.find((t) => t.motion && t.show.step === pos.step);
@@ -226,7 +257,8 @@ export function createPlayer(container: HTMLElement, initial: PlayerData, option
       }
     }
     const step = path.steps[pos.step];
-    if (!box && step) {
+    if (!box && rendered.focus) box = rendered.focus[pos.step] ?? null;
+    else if (!box && step) {
       const ids = new Set<string>();
       for (const a of step.actions) {
         if (a.type === "state") ids.add(a.node);
@@ -255,8 +287,8 @@ export function createPlayer(container: HTMLElement, initial: PlayerData, option
       if (hi + margin > scroll + view) return hi + margin - view;
       return scroll;
     };
-    stage.scrollLeft = nudge(box[0], box[2], stage.scrollLeft, stage.clientWidth);
-    stage.scrollTop = nudge(box[1], box[3], stage.scrollTop, stage.clientHeight);
+    stage.scrollLeft = nudge(box[0] * scale, box[2] * scale, stage.scrollLeft, stage.clientWidth);
+    stage.scrollTop = nudge(box[1] * scale, box[3] * scale, stage.scrollTop, stage.clientHeight);
   };
 
   // ---- playback -------------------------------------------------------
@@ -404,10 +436,14 @@ export function createPlayer(container: HTMLElement, initial: PlayerData, option
       stage.replaceChildren(el("div", { class: "fr-empty" }, ["Nothing to draw yet. Add a node, like `api: API Gateway`."]));
       trackEls = [];
     } else {
-      rendered = render(data.scene, data.diagram, path.steps, { uid, theme: "inherit" });
+      rendered =
+        view === "sequence" && flow
+          ? renderSequence(data.diagram, path.steps, { uid, theme: "inherit", flow })
+          : render(data.scene, data.diagram, path.steps, { uid, theme: "inherit" });
       stage.innerHTML = rendered.svg;
       trackEls = rendered.tracks.map((t) => stage.querySelector<SVGElement>(`#${t.id}`));
     }
+    stage.classList.toggle("fr-tall", view === "sequence");
     pos = { step: Math.min(pos.step, path.steps.length - 1), p: 1 };
     scrub.max = String(path.steps.length * SCRUB_UNITS);
 
@@ -419,6 +455,15 @@ export function createPlayer(container: HTMLElement, initial: PlayerData, option
       }),
     );
     flows.hidden = data.diagram.flows.length < 2;
+    views.replaceChildren(
+      ...(["diagram", "sequence"] as const).map((name) => {
+        const option = el("button", { type: "button", "aria-pressed": String(name === view) }, [name === "diagram" ? "Diagram" : "Sequence"]);
+        option.addEventListener("click", () => setView(name));
+        return option;
+      }),
+    );
+    views.hidden = data.diagram.flows.length === 0 || data.scene.nodes.length === 0;
+    bar.hidden = flows.hidden && views.hidden;
 
     branches.replaceChildren(
       ...path.branches.map((b) => {
@@ -455,7 +500,45 @@ export function createPlayer(container: HTMLElement, initial: PlayerData, option
     shownStep = Number.NaN;
     applyZoom();
     paint();
+    pinHeads();
   };
+
+  /** Show the same flow, at the same step, the other way. */
+  const setView = (next: PlayerView) => {
+    if (next === view) return;
+    stop();
+    setPlaying(false);
+    view = next;
+    zoomChoice = null;
+    stage.scrollTop = stage.scrollLeft = 0;
+    rebuild();
+    views.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+  };
+
+  /** Printing: a player prints as whatever frame it happens to be on, which says little.
+   *  So just before the page prints, every flow is drawn as a still with nothing left out:
+   *  numbered steps and their text, in the view and the cases the reader has chosen. On
+   *  paper those replace the player. */
+  const fillPrint = () => {
+    if (destroyed || data.scene.nodes.length === 0) return;
+    const stills = data.diagram.flows.map((flow, i) => {
+      const route = i === flowIndex ? path : linearize(flow, choices[i] ?? {});
+      const common = {
+        uid: `${uid}p${i}`,
+        theme: "light",
+        title: data.diagram.title,
+        subtitle: [flow.name, ...route.branches.map((b) => b.cases[b.chosen])].join(" · "),
+      } as const;
+      return view === "sequence"
+        ? sequenceSvg(data.diagram, route, { ...common, flow })
+        : staticSvg(data.scene, data.diagram, route, common);
+    });
+    if (stills.length === 0) {
+      stills.push(render(data.scene, data.diagram, [], { uid: `${uid}p`, theme: "light", header: { title: data.diagram.title } }).svg);
+    }
+    printBox.innerHTML = stills.join("");
+  };
+  const clearPrint = () => printBox.replaceChildren();
 
   const selectFlow = (index: number) => {
     if (index === flowIndex) return;
@@ -486,6 +569,9 @@ export function createPlayer(container: HTMLElement, initial: PlayerData, option
     zoomChoice = !zoomed;
     applyZoom();
   });
+  stage.addEventListener("scroll", pinHeads);
+  window.addEventListener("beforeprint", fillPrint);
+  window.addEventListener("afterprint", clearPrint);
   const onResize = () => applyZoom(false);
   const resizeWatch = typeof ResizeObserver === "function" ? new ResizeObserver(onResize) : null;
   resizeWatch?.observe(stage);
@@ -529,7 +615,7 @@ export function createPlayer(container: HTMLElement, initial: PlayerData, option
       flowIndex = Math.min(flowIndex, Math.max(0, data.diagram.flows.length - 1));
       rebuild();
     },
-    getState: () => ({ flow: flowIndex, choices: choices.map((c) => ({ ...c })), step: pos.step }),
+    getState: () => ({ flow: flowIndex, choices: choices.map((c) => ({ ...c })), step: pos.step, view }),
     getPath: () => path,
     play() {
       if (path.steps.length === 0) return;
@@ -569,6 +655,8 @@ export function createPlayer(container: HTMLElement, initial: PlayerData, option
       destroyed = true;
       resizeWatch?.disconnect();
       window.removeEventListener("resize", onResize);
+      window.removeEventListener("beforeprint", fillPrint);
+      window.removeEventListener("afterprint", clearPrint);
       stop();
       root.remove();
     },
@@ -578,6 +666,7 @@ export function createPlayer(container: HTMLElement, initial: PlayerData, option
   flowIndex = Math.min(Math.max(0, start.flow ?? 0), Math.max(0, data.diagram.flows.length - 1));
   choices = (start.choices ?? []).map((c) => ({ ...c }));
   pos = { step: start.step ?? -1, p: 1 };
+  view = start.view === "sequence" ? "sequence" : "diagram";
   rebuild();
   if (options.autoplay) api.play();
   return api;

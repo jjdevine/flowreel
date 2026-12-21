@@ -4,13 +4,16 @@
 //   CSS keyframes. It plays when used as an <img>, so it works in READMEs.
 // staticSvg: the same path as a still image with numbered steps and a legend,
 //   for print, PDFs and anywhere animation is unwelcome.
+// sequenceSvg: the same path as a sequence diagram, still or self-playing.
 
 import { easeInOut, easeInOutInverse, pointAt, polylineLength, round, vertexFractions } from "./geometry.ts";
 import type { Scene } from "./scene.ts";
-import type { Diagram } from "./model.ts";
+import type { Diagram, FlowDef } from "./model.ts";
 import { stepCaptions, type Path } from "./paths.ts";
-import { render, type Pos, type Rendered } from "./render.ts";
-import { escapeXml, truncate } from "./text.ts";
+import { edgeLabel, frameWidth, render, type Pos, type Rendered } from "./render.ts";
+import { labelPillSize } from "./scene.ts";
+import { renderSequence } from "./sequence.ts";
+import { escapeXml, truncate, wrap } from "./text.ts";
 import type { ThemeChoice } from "./theme.ts";
 
 export interface ExportOptions {
@@ -40,6 +43,26 @@ export function animatedSvg(scene: Scene, diagram: Diagram, path: Path, options:
   } as const;
   const first = render(scene, diagram, path.steps, base);
   return render(scene, diagram, path.steps, { ...base, css: keyframesCss(first, uid, options.speed ?? 1) }).svg;
+}
+
+export interface SequenceExportOptions extends ExportOptions {
+  /** The flow the path runs through: keeps the columns the same for every case of it. */
+  flow?: FlowDef;
+  /** Play it, as animatedSvg does. Default: a still, with each step's explanation under it. */
+  animated?: boolean;
+}
+
+export function sequenceSvg(diagram: Diagram, path: Path, options: SequenceExportOptions = {}): string {
+  const base = {
+    uid: options.uid ?? "fr",
+    theme: options.theme ?? "auto",
+    header: { title: options.title ?? diagram.title, subtitle: options.subtitle },
+    flow: options.flow,
+    narration: !options.animated,
+  } as const;
+  const first = renderSequence(diagram, path.steps, base);
+  if (!options.animated) return first.svg;
+  return renderSequence(diagram, path.steps, { ...base, css: keyframesCss(first, base.uid, options.speed ?? 1) }).svg;
 }
 
 function keyframesCss(rendered: Rendered, uid: string, speed: number): string {
@@ -130,7 +153,12 @@ const STATIC_CSS =
   ".fr-num.fr-fail circle{fill:var(--fr-danger)}" +
   ".fr-num text{font-size:10.5px;font-weight:700;fill:var(--fr-on-accent);text-anchor:middle}" +
   ".fr-legend{font-size:13px;fill:var(--fr-ink)}" +
+  ".fr-legend-note{font-size:12px;fill:var(--fr-muted)}" +
   ".fr-legend-case{font-size:11px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;fill:var(--fr-muted)}";
+
+const LEGEND_ROW = 24;
+const LEGEND_LINE = 17;
+const NARRATION_LINE = 16;
 
 function numberBadge(x: number, y: number, n: number, fail = false): string {
   return (
@@ -171,6 +199,17 @@ export function staticSvg(scene: Scene, diagram: Diagram, path: Path, options: E
     const edge = edgeById.get(edgeId);
     if (!edge) continue;
     overlay += `<path class="fr-used" d="${edge.points.map((p, k) => `${k ? "L" : "M"}${round(p[0])} ${round(p[1])}`).join(" ")}"/>`;
+    if (edge.label) {
+      // The connection's own label is in the middle of the line: draw it again over the
+      // coloured line, and put the numbers in a row above it.
+      overlay += edgeLabel(edge);
+      const [lx, ly] = edge.labelAt;
+      const above = ly - labelPillSize(edge.label).h / 2 - 10;
+      list.forEach((item, k) => {
+        badges += numberBadge(lx + (k - (list.length - 1) / 2) * 21, above, item.n, item.fail);
+      });
+      continue;
+    }
     const length = Math.max(polylineLength(edge.points), 1);
     const gap = Math.min(22, (length * 0.8) / list.length);
     list.forEach((item, k) => {
@@ -192,21 +231,30 @@ export function staticSvg(scene: Scene, diagram: Diagram, path: Path, options: E
     });
   }
 
-  // Legend rows: a heading wherever the path enters a case, then the steps.
-  type Row = { kind: "case"; text: string } | { kind: "step"; n: number; text: string; fail: boolean };
+  // Legend rows: a heading wherever the path enters a case, then the steps. Nothing is cut
+  // short: this is the form that gets printed, so long text wraps and each step's
+  // explanation is written under it.
+  const width = frameWidth(scene, true);
+  const room = width - 90;
+  type Row =
+    | { kind: "case"; text: string; height: number }
+    | { kind: "step"; n: number; lines: string[]; narration: string[]; fail: boolean; height: number };
   const rows: Row[] = [];
   path.steps.forEach((step, i) => {
     for (const b of path.branches) {
-      if (b.atStep === i) rows.push({ kind: "case", text: `${b.title ? b.title + ": " : ""}${b.cases[b.chosen]}` });
+      if (b.atStep === i) rows.push({ kind: "case", text: `${b.title ? b.title + ": " : ""}${b.cases[b.chosen]}`, height: LEGEND_ROW });
     }
+    const lines = wrap(stepCaptions(step, diagram).join("  ·  "), room, 13, 4);
+    const narration = step.narration ? wrap(step.narration, room, 12, 6) : [];
     rows.push({
       kind: "step",
       n: i + 1,
-      text: stepCaptions(step, diagram).join("  ·  "),
+      lines,
+      narration,
       fail: step.actions.some((a) => a.type === "message" && a.arrow === "fail"),
+      height: LEGEND_ROW + (lines.length - 1) * LEGEND_LINE + narration.length * NARRATION_LINE + (narration.length ? 4 : 0),
     });
   });
-  const ROW = 24;
 
   return render(scene, diagram, [], {
     uid: options.uid ?? "fr",
@@ -215,20 +263,27 @@ export function staticSvg(scene: Scene, diagram: Diagram, path: Path, options: E
     css: STATIC_CSS,
     overlay: overlay + badges,
     footer: {
-      height: rows.length * ROW + 22,
-      build: (top, width) =>
-        rows
-          .map((row, k) => {
-            const y = top + 12 + k * ROW;
-            if (row.kind === "case") {
-              return `<text class="fr-legend-case" x="30" y="${y}" dominant-baseline="central">${escapeXml(truncate(row.text, width - 60, 11.5, 600))}</text>`;
-            }
-            return (
-              numberBadge(40, y, row.n, row.fail) +
-              `<text class="fr-legend" x="60" y="${y}" dominant-baseline="central">${escapeXml(truncate(row.text, width - 90, 13))}</text>`
-            );
-          })
-          .join(""),
+      height: rows.reduce((sum, row) => sum + row.height, 0) + 22,
+      build: (top) => {
+        let y = top + 12;
+        let out = "";
+        for (const row of rows) {
+          if (row.kind === "case") {
+            out += `<text class="fr-legend-case" x="30" y="${y}" dominant-baseline="central">${escapeXml(truncate(row.text, width - 60, 11.5, 600))}</text>`;
+          } else {
+            out += numberBadge(40, y, row.n, row.fail);
+            row.lines.forEach((line, k) => {
+              out += `<text class="fr-legend" x="60" y="${y + k * LEGEND_LINE}" dominant-baseline="central">${escapeXml(line)}</text>`;
+            });
+            const under = y + (row.lines.length - 1) * LEGEND_LINE + 19;
+            row.narration.forEach((line, k) => {
+              out += `<text class="fr-legend-note" x="60" y="${under + k * NARRATION_LINE}" dominant-baseline="central">${escapeXml(line)}</text>`;
+            });
+          }
+          y += row.height;
+        }
+        return out;
+      },
     },
   }).svg;
 }
