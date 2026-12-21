@@ -12,6 +12,23 @@ export function polylineLength(points: Point[]): number {
   return total;
 }
 
+/** Middle of the longest straight run of a route: the place with most room for a label. */
+export function longestRunMiddle(points: Point[]): Point {
+  if (points.length === 0) return [0, 0];
+  let best: Point = points[0];
+  let longest = -1;
+  for (let i = 1; i < points.length; i++) {
+    const [ax, ay] = points[i - 1];
+    const [bx, by] = points[i];
+    const length = Math.hypot(bx - ax, by - ay);
+    if (length > longest) {
+      longest = length;
+      best = [(ax + bx) / 2, (ay + by) / 2];
+    }
+  }
+  return best;
+}
+
 /** Point at fraction `t` (0..1) of the polyline's length. */
 export function pointAt(points: Point[], t: number): Point {
   if (points.length === 0) return [0, 0];

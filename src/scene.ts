@@ -34,7 +34,7 @@ export interface SceneEdge {
   /** Route from the `a` end to the `b` end. */
   points: Point[];
   label?: string;
-  /** Centre of the slot reserved for labels on this edge. */
+  /** Where labels on this edge are centred: its reserved slot, or its longest run. */
   labelAt: Point;
 }
 

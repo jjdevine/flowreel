@@ -1,12 +1,18 @@
 // Diagram model -> scene: absolute positions for every node, group and edge.
 //
-// The layout is computed once for the whole diagram, including every edge and
-// every label that any flow will ever show. Nothing moves when a flow plays;
-// steps only reveal and highlight what is already placed.
+// The layout is computed once for the whole diagram, including every edge any
+// flow will ever use. Nothing moves when a flow plays; steps only reveal and
+// highlight what is already placed.
+//
+// Room is reserved only for a connection's permanent label, which is always on
+// screen. A message label is shown for one step at a time, so it is drawn over
+// the middle of its route's longest run instead. Reserving a slot for every
+// message made each connection a column of its own and roughly doubled the
+// area of a diagram.
 
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkExtendedEdge, ElkNode } from "elkjs/lib/elk-api";
-import { pointAt, type Point } from "./geometry.ts";
+import { longestRunMiddle, type Point } from "./geometry.ts";
 import type { Diagram, FlowItem, NodeKind } from "./model.ts";
 import {
   LABEL_HEIGHT,
@@ -38,7 +44,7 @@ const NODE_EXTRA_WIDTH: Record<NodeKind, number> = {
 };
 
 /** Widest label that any flow (or the connection itself) puts on each edge. */
-function labelSlots(diagram: Diagram): Map<string, number> {
+function widestLabels(diagram: Diagram): Map<string, number> {
   const slots = new Map<string, number>();
   const grow = (edge: string, text: string) => {
     slots.set(edge, Math.max(slots.get(edge) ?? 0, labelPillWidth(text)));
@@ -63,7 +69,7 @@ const DIRECTION = { right: "RIGHT", down: "DOWN", left: "LEFT", up: "UP" } as co
 export async function layout(diagram: Diagram): Promise<Scene> {
   if (diagram.nodes.length === 0) return { width: 0, height: 0, nodes: [], groups: [], edges: [] };
 
-  const slots = labelSlots(diagram);
+  const widest = widestLabels(diagram);
   const elkNodes = new Map<string, ElkNode>();
   for (const n of diagram.nodes) {
     const width = Math.max(104, textWidth(n.label, NODE_FONT, NODE_WEIGHT) + 36 + NODE_EXTRA_WIDTH[n.kind]);
@@ -72,14 +78,15 @@ export async function layout(diagram: Diagram): Promise<Scene> {
   // Spacing is read per container, so groups need the same settings as the root.
   const spacing = {
     "elk.edgeRouting": "ORTHOGONAL",
-    "elk.spacing.nodeNode": "46",
-    "elk.spacing.edgeNode": "30",
-    "elk.spacing.edgeEdge": "22",
+    "elk.spacing.nodeNode": "28",
+    "elk.spacing.edgeNode": "16",
+    "elk.spacing.edgeEdge": "12",
     "elk.spacing.edgeLabel": "4",
     "elk.spacing.labelNode": "12",
-    "elk.layered.spacing.nodeNodeBetweenLayers": "26",
-    "elk.layered.spacing.edgeNodeBetweenLayers": "22",
-    "elk.layered.spacing.edgeEdgeBetweenLayers": "22",
+    // Wide enough between layers that a short message label has a run to sit on.
+    "elk.layered.spacing.nodeNodeBetweenLayers": "60",
+    "elk.layered.spacing.edgeNodeBetweenLayers": "14",
+    "elk.layered.spacing.edgeEdgeBetweenLayers": "12",
     "elk.edgeLabels.inline": "true",
   };
   for (const g of diagram.groups) {
@@ -116,7 +123,8 @@ export async function layout(diagram: Diagram): Promise<Scene> {
   }
 
   root.edges = diagram.edges.map((e): ElkExtendedEdge => {
-    const slot = slots.get(e.id);
+    // Only a permanent label gets a slot: see the note at the top of this file.
+    const slot = e.label ? labelPillWidth(e.label) : undefined;
     return {
       id: e.id,
       sources: [e.a],
@@ -164,6 +172,18 @@ export async function layout(diagram: Diagram): Promise<Scene> {
   };
   visit(result, 0, 0);
 
+  const width = Math.ceil(result.width ?? 0);
+  const height = Math.ceil(result.height ?? 0);
+  /** Keep a label of the given width wholly inside the picture. */
+  const inside = ([x, y]: Point, labelWidth: number): Point => {
+    const halfW = labelWidth / 2 + 4;
+    const halfH = LABEL_HEIGHT / 2 + 4;
+    return [
+      halfW * 2 >= width ? width / 2 : Math.min(Math.max(x, halfW), width - halfW),
+      halfH * 2 >= height ? height / 2 : Math.min(Math.max(y, halfH), height - halfH),
+    ];
+  };
+
   const nodeBox = new Map(nodes.map((n) => [n.id, n]));
   const edges: SceneEdge[] = diagram.edges.map((e) => {
     const laid = elkEdges.find((x) => x.id === e.id);
@@ -187,13 +207,13 @@ export async function layout(diagram: Diagram): Promise<Scene> {
     const labelAt: Point =
       label && label.x !== undefined && label.y !== undefined
         ? [label.x + ox + (label.width ?? 0) / 2, label.y + oy + (label.height ?? 0) / 2]
-        : pointAt(points, 0.5);
+        : inside(longestRunMiddle(points), widest.get(e.id) ?? 0);
     return { id: e.id, a: e.a, b: e.b, toA: e.toA, toB: e.toB, points, label: e.label, labelAt };
   });
 
   return {
-    width: Math.ceil(result.width ?? 0),
-    height: Math.ceil(result.height ?? 0),
+    width,
+    height,
     nodes,
     groups,
     edges,
