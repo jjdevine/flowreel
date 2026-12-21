@@ -19,6 +19,7 @@ import {
   LABEL_HEIGHT,
   LABEL_MAX_TEXT,
   LABEL_WEIGHT,
+  labelCentre,
   labelPillWidth,
   type Scene,
   type SceneNode,
@@ -438,7 +439,8 @@ export function render(scene: Scene, diagram: Diagram, steps: Step[], options: R
         // Cover the connection's own label, which sits in the same slot.
         const w = edge.label ? Math.max(own, labelPillWidth(edge.label)) : own;
         track(layers.labels, here(0), after, (attrs) => {
-          return `<g ${attrs} class="fr-t">${pill(edge.labelAt[0], edge.labelAt[1], w, action.label!, failCls)}</g>`;
+          const [cx, cy] = labelCentre(edge, w, scene);
+          return `<g ${attrs} class="fr-t">${pill(cx, cy, w, action.label!, failCls)}</g>`;
         });
       }
     }

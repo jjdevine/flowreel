@@ -5,19 +5,22 @@
 // highlight what is already placed.
 //
 // Room is reserved only for a connection's permanent label, which is always on
-// screen. A message label is shown for one step at a time, so it is drawn over
-// the middle of its route's longest run instead. Reserving a slot for every
+// screen. A message label is shown for one step at a time, so it is drawn
+// beside the middle of its route's longest run instead: just above a run that
+// goes across, just to the side of one that goes up and down, so the line and
+// its arrow stay visible however short they are. Reserving a slot for every
 // message made each connection a column of its own and roughly doubled the
 // area of a diagram.
 
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkExtendedEdge, ElkNode } from "elkjs/lib/elk-api";
-import { longestRunMiddle, type Point } from "./geometry.ts";
+import { longestRun, type Point } from "./geometry.ts";
 import type { Diagram, FlowItem, NodeKind } from "./model.ts";
 import {
   LABEL_HEIGHT,
   NODE_FONT,
   NODE_WEIGHT,
+  labelCentre,
   labelPillWidth,
   type Scene,
   type SceneEdge,
@@ -174,14 +177,41 @@ export async function layout(diagram: Diagram): Promise<Scene> {
 
   const width = Math.ceil(result.width ?? 0);
   const height = Math.ceil(result.height ?? 0);
-  /** Keep a label of the given width wholly inside the picture. */
-  const inside = ([x, y]: Point, labelWidth: number): Point => {
-    const halfW = labelWidth / 2 + 4;
-    const halfH = LABEL_HEIGHT / 2 + 4;
-    return [
-      halfW * 2 >= width ? width / 2 : Math.min(Math.max(x, halfW), width - halfW),
-      halfH * 2 >= height ? height / 2 : Math.min(Math.max(y, halfH), height - halfH),
-    ];
+  /** For an edge with no slot: the middle of its longest run, and where beside it the edge's
+   *  widest label covers the fewest boxes. Right beside the run is tried first on each side,
+   *  then just clear of whatever boxes that would cover (a short arrow between two boxes). */
+  type Beside = Pick<SceneEdge, "labelAt" | "labelSide" | "labelShift">;
+  const beside = (points: Point[], labelWidth: number): Beside => {
+    const { middle, horizontal } = longestRun(points);
+    const sides = horizontal ? (["above", "below"] as const) : (["right", "left"] as const);
+    const covered = (spot: Beside) => {
+      const [x, y] = labelCentre(spot as SceneEdge, labelWidth, { width, height });
+      return nodes.filter(
+        (n) =>
+          x + labelWidth / 2 > n.x && x - labelWidth / 2 < n.x + n.w && y + LABEL_HEIGHT / 2 > n.y && y - LABEL_HEIGHT / 2 < n.y + n.h,
+      );
+    };
+    let best: Beside = { labelAt: middle, labelSide: sides[0] };
+    let bestScore = Infinity;
+    const consider = (spot: Beside) => {
+      const score = covered(spot).length * 10000 + (spot.labelShift ?? 0);
+      if (score < bestScore) [best, bestScore] = [spot, score];
+    };
+    for (const labelSide of sides) {
+      const near: Beside = { labelAt: middle, labelSide };
+      consider(near);
+      const hit = covered(near);
+      if (hit.length === 0) continue;
+      // How far the label must move to clear the boxes it covers.
+      const [mx, my] = middle;
+      const reach =
+        labelSide === "above" ? my - Math.min(...hit.map((n) => n.y))
+        : labelSide === "below" ? Math.max(...hit.map((n) => n.y + n.h)) - my
+        : labelSide === "right" ? Math.max(...hit.map((n) => n.x + n.w)) - mx
+        : mx - Math.min(...hit.map((n) => n.x));
+      consider({ labelAt: middle, labelSide, labelShift: Math.ceil(reach) });
+    }
+    return best;
   };
 
   const nodeBox = new Map(nodes.map((n) => [n.id, n]));
@@ -204,11 +234,11 @@ export async function layout(diagram: Diagram): Promise<Scene> {
       points.push([a.x + a.w / 2, a.y + a.h / 2], [b.x + b.w / 2, b.y + b.h / 2]);
     }
     const label = laid?.labels?.[0];
-    const labelAt: Point =
+    const placed: Beside =
       label && label.x !== undefined && label.y !== undefined
-        ? [label.x + ox + (label.width ?? 0) / 2, label.y + oy + (label.height ?? 0) / 2]
-        : inside(longestRunMiddle(points), widest.get(e.id) ?? 0);
-    return { id: e.id, a: e.a, b: e.b, toA: e.toA, toB: e.toB, points, label: e.label, labelAt };
+        ? { labelAt: [label.x + ox + (label.width ?? 0) / 2, label.y + oy + (label.height ?? 0) / 2] }
+        : beside(points, widest.get(e.id) ?? 0);
+    return { id: e.id, a: e.a, b: e.b, toA: e.toA, toB: e.toB, points, label: e.label, ...placed };
   });
 
   return {
