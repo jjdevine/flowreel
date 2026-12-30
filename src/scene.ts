@@ -62,9 +62,9 @@ export const LABEL_HEIGHT = 22;
 /** Gap between a line and a label that sits beside it. */
 export const LABEL_GAP = 5;
 
-/** Centre of a label `width` wide on this edge: in its slot, or just beside its longest run,
- *  kept wholly inside the picture. The line and its arrow stay visible however short. */
-export function labelCentre(edge: SceneEdge, width: number, scene: { width: number; height: number }): Point {
+/** Centre of a label in its slot or beside its longest run. Layout includes its bounds
+ *  in the picture rather than pushing it back over the line. */
+export function labelCentre(edge: Pick<SceneEdge, "labelAt" | "labelSide" | "labelShift">, width: number): Point {
   let [x, y] = edge.labelAt;
   if (!edge.labelSide) return [x, y];
   const shift = edge.labelShift ?? 0;
@@ -74,12 +74,7 @@ export function labelCentre(edge: SceneEdge, width: number, scene: { width: numb
   else if (edge.labelSide === "below") y += dy;
   else if (edge.labelSide === "right") x += dx;
   else x -= dx;
-  const halfW = width / 2 + 2;
-  const halfH = LABEL_HEIGHT / 2 + 2;
-  return [
-    halfW * 2 >= scene.width ? scene.width / 2 : Math.min(Math.max(x, halfW), scene.width - halfW),
-    halfH * 2 >= scene.height ? scene.height / 2 : Math.min(Math.max(y, halfH), scene.height - halfH),
-  ];
+  return [x, y];
 }
 
 export function labelPillWidth(text: string): number {

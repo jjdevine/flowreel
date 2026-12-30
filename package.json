@@ -1,6 +1,6 @@
 {
   "name": "flowreel",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Animated architecture diagrams from text: draw the system once, then play flows across it.",
   "type": "module",
   "license": "MIT",

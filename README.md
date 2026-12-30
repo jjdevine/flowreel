@@ -173,6 +173,7 @@ source ──parse──▶ syntax tree ──build──▶ diagram ──layou
 
 - **Layout happens once, for everything.** Every node and every connection any
   flow uses are placed before anything plays ([ELK](https://github.com/kieler/elkjs) does the placement).
+  The picture includes room for message labels without spreading the nodes apart.
   Steps only reveal and highlight, so nothing ever moves under the viewer.
 - **A flow is a tree; a path is a line.** Choosing a case at each branch point
   turns the tree into a plain list of steps. The player, the animated export and

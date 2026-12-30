@@ -10,6 +10,10 @@ const load = async (name: string) => {
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
   return result;
 };
+const labelPills = (svg: string) =>
+  [...svg.matchAll(/<rect class="fr-pill[^"]*" x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)"[^>]*\/><text[^>]*>(.*?)<\/text>/g)].map(
+    ([, x, y, w, h, text]) => ({ x: Number(x), y: Number(y), w: Number(w), h: Number(h), text }),
+  );
 
 describe("examples", () => {
   for (const file of readdirSync(examples).filter((f) => f.endsWith(".reel"))) {
@@ -34,6 +38,44 @@ describe("examples", () => {
 });
 
 describe("render", () => {
+  it.each(["down", "up"])("keeps long labels inside a narrow %s diagram and beside its connection", async (direction) => {
+    const result = await compile(
+      `direction ${direction}\nflow F {\n  a -> b: Publish OrderCreated event to subscribers\n  b -> a: OK\n}`,
+    );
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    const { diagram, scene } = result;
+    const path = linearize(diagram.flows[0]);
+    const pills = labelPills(render(scene, diagram, path.steps).svg);
+    expect(pills).toHaveLength(2);
+    const lineX = scene.edges[0].points[0][0];
+    for (const pill of pills) {
+      expect(pill.x).toBeGreaterThanOrEqual(0);
+      expect(pill.x + pill.w).toBeLessThanOrEqual(scene.width);
+      expect(pill.y).toBeGreaterThanOrEqual(0);
+      expect(pill.y + pill.h).toBeLessThanOrEqual(scene.height);
+      expect(pill.x >= lineX + 5 || pill.x + pill.w <= lineX - 5).toBe(true);
+    }
+    const baseline = await compile(`direction ${direction}\na -> b`);
+    if (!baseline.ok) throw new Error(JSON.stringify(baseline.diagnostics));
+    expect(scene.nodes[1].y - scene.nodes[0].y).toBe(baseline.scene.nodes[1].y - baseline.scene.nodes[0].y);
+  });
+
+  it("keeps a grouped diagram's message label clear of neighbouring nodes", async () => {
+    const { diagram, scene } = await load("pipeline.reel");
+    const path = linearize(diagram.flows[0]);
+    const pills = labelPills(render(scene, diagram, path.steps).svg).filter((pill) => pill.text === "write 1080p, 720p");
+    expect(pills).toHaveLength(1);
+    for (const pill of pills) {
+      expect(pill.x).toBeGreaterThanOrEqual(0);
+      expect(pill.x + pill.w).toBeLessThanOrEqual(scene.width);
+      for (const node of scene.nodes) {
+        expect(
+          pill.x + pill.w <= node.x || pill.x >= node.x + node.w || pill.y + pill.h <= node.y || pill.y >= node.y + node.h,
+        ).toBe(true);
+      }
+    }
+  });
+
   it("gives every track an element, and shows the right ones at rest", async () => {
     const { diagram, scene } = await load("checkout.reel");
     const path = linearize(diagram.flows[0]);

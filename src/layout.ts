@@ -185,7 +185,7 @@ export async function layout(diagram: Diagram): Promise<Scene> {
     const { middle, horizontal } = longestRun(points);
     const sides = horizontal ? (["above", "below"] as const) : (["right", "left"] as const);
     const covered = (spot: Beside) => {
-      const [x, y] = labelCentre(spot as SceneEdge, labelWidth, { width, height });
+      const [x, y] = labelCentre(spot, labelWidth);
       return nodes.filter(
         (n) =>
           x + labelWidth / 2 > n.x && x - labelWidth / 2 < n.x + n.w && y + LABEL_HEIGHT / 2 > n.y && y - LABEL_HEIGHT / 2 < n.y + n.h,
@@ -241,9 +241,37 @@ export async function layout(diagram: Diagram): Promise<Scene> {
     return { id: e.id, a: e.a, b: e.b, toA: e.toA, toB: e.toB, points, label: e.label, ...placed };
   });
 
+  let minX = 0;
+  let minY = 0;
+  let maxX = width;
+  let maxY = height;
+  for (const edge of edges) {
+    const labelWidth = widest.get(edge.id);
+    if (labelWidth === undefined) continue;
+    const [x, y] = labelCentre(edge, labelWidth);
+    minX = Math.min(minX, x - labelWidth / 2 - 2);
+    minY = Math.min(minY, y - LABEL_HEIGHT / 2 - 2);
+    maxX = Math.max(maxX, x + labelWidth / 2 + 2);
+    maxY = Math.max(maxY, y + LABEL_HEIGHT / 2 + 2);
+  }
+
+  // Extend the frame for labels, translating the whole scene only when they reach past its origin.
+  const dx = -Math.floor(minX);
+  const dy = -Math.floor(minY);
+  if (dx || dy) {
+    for (const box of [...nodes, ...groups]) {
+      box.x += dx;
+      box.y += dy;
+    }
+    for (const edge of edges) {
+      edge.points = edge.points.map(([x, y]) => [x + dx, y + dy]);
+      edge.labelAt = [edge.labelAt[0] + dx, edge.labelAt[1] + dy];
+    }
+  }
+
   return {
-    width,
-    height,
+    width: Math.ceil(maxX) + dx,
+    height: Math.ceil(maxY) + dy,
     nodes,
     groups,
     edges,
